@@ -1,0 +1,1 @@
+API adapters are intentionally isolated here. Update payload serializers and response normalizers here (or in the page-specific form serializer) after inspecting the deployed Flask route/schema implementation. Do not infer model feature names or silently substitute mock responses.

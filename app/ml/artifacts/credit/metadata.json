@@ -1,0 +1,17 @@
+{
+    "model_name": "xgboost",
+    "target": "loan_status",
+    "features": [
+        "person_income",
+        "person_emp_length",
+        "loan_amnt",
+        "loan_percent_income",
+        "cb_person_cred_hist_length",
+        "person_home_ownership",
+        "loan_intent",
+        "cb_person_default_on_file"
+    ],
+    "validation_pr_auc": 0.8117615346249414,
+    "validation_roc_auc": 0.8973558589290958,
+    "validation_brier_score": 0.11292685568332672
+}

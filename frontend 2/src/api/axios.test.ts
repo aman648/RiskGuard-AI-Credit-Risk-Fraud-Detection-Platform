@@ -1,0 +1,2 @@
+import {describe,it,expect} from 'vitest';import {asArray,pageFrom,unwrap} from './axios';
+describe('API response helpers',()=>{it('unwraps a data envelope',()=>expect(unwrap({data:{ok:true}})).toEqual({ok:true}));it('normalizes supported collection envelopes',()=>expect(asArray({results:[{id:1}]})).toEqual([{id:1}]));it('reads pagination metadata without inventing values',()=>expect(pageFrom({items:[{id:1}],total:1,page:1,per_page:10})).toEqual({items:[{id:1}],total:1,page:1,per_page:10}));});
