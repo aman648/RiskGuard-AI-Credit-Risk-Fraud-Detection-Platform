@@ -1,0 +1,9 @@
+import axios, { AxiosError } from 'axios';
+export const TOKEN_KEY = 'riskguard_access_token';
+const baseURL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:5000/api/v1';
+export const api = axios.create({baseURL, timeout:Number(import.meta.env.VITE_API_TIMEOUT)||15000, headers:{'Content-Type':'application/json'}, withCredentials: import.meta.env.VITE_USE_COOKIE_AUTH === 'true'});
+api.interceptors.request.use(config=>{const token=localStorage.getItem(TOKEN_KEY); if(token) config.headers.Authorization=`Bearer ${token}`; return config;});
+api.interceptors.response.use(response=>response, (error:AxiosError<{message?:string;error?:string}>)=>{if(error.response?.status===401){localStorage.removeItem(TOKEN_KEY); window.dispatchEvent(new Event('riskguard:unauthorized'));} const message=error.response?.data?.message||error.response?.data?.error||error.message||'Unable to reach the API'; return Promise.reject(new Error(message));});
+export function unwrap<T>(data:unknown):T { if(data && typeof data==='object' && 'data' in data) return (data as {data:T}).data; return data as T; }
+export function asArray<T>(data:unknown):T[]{const value=unwrap<unknown>(data); if(Array.isArray(value)) return value as T[]; if(value && typeof value==='object'){const o=value as Record<string,unknown>; for(const key of ['items','results','transactions','alerts','customers']) if(Array.isArray(o[key])) return o[key] as T[];} return [];}
+export function pageFrom<T>(data:unknown):{items:T[];total?:number;page?:number;per_page?:number}{const value=unwrap<unknown>(data); const o=(value&&typeof value==='object'?value:{}) as Record<string,unknown>; return {items:asArray<T>(value),total:typeof o.total==='number'?o.total:undefined,page:typeof o.page==='number'?o.page:undefined,per_page:typeof o.per_page==='number'?o.per_page:undefined};}

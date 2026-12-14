@@ -1,0 +1,2 @@
+import {useCallback,useEffect,useState} from 'react';
+export function useAsync<T>(loader:()=>Promise<T>,deps:unknown[]=[]){const [data,setData]=useState<T|null>(null);const [loading,setLoading]=useState(true);const [error,setError]=useState('');const refresh=useCallback(async()=>{setLoading(true);setError('');try{setData(await loader())}catch(e){setError(e instanceof Error?e.message:'Request failed')}finally{setLoading(false)}},deps);useEffect(()=>{void refresh()},[refresh]);return {data,loading,error,refresh};}

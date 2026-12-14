@@ -1,0 +1,216 @@
+ Understand the little distribution of the "little" data that was provided to us.
+Create a 50/50 sub-dataframe ratio of "Fraud" and "Non-Fraud" transactions. (NearMiss Algorithm)
+Determine the Classifiers we are going to use and decide which one has a higher accuracy.
+Create a Neural Network and compare the accuracy to our best classifier.
+Understand common mistaked made with imbalanced datasets. 
+
+Fraud dataset
+Column	Meaning	ML usage
+Time	Seconds elapsed from first transaction	Input
+V1–V28	Anonymized transaction features	Input
+Amount	Transaction amount	Input
+Class	0 = legitimate, 1 = fraud	Target
+
+Our model learns patterns associated with fraudulent transactions.
+
+
+Our fraud dataset has:
+- Numerical features.
+- No categorical merchant columns.
+- An imbalanced target.
+- An anonymized feature set.
+We'll use two preprocessing approaches:
+
+Model	Preprocessing
+Logistic Regression	StandardScaler
+Random Forest	Raw numerical values
+XGBoost	Raw numerical values
+
+We should not apply SMOTE blindly. First establish class-weighted baselines.
+ If resampling is tested, apply it only within training folds,
+ never to validation or test data.
+
+ 1. Logistic Regression
+Baseline
+- Simple classification model.
+- Provides interpretable baseline coefficients.
+- Useful for comparing more advanced algorithms.
+
+2. Random Forest
+- Uses multiple decision trees.
+- Learns nonlinear relationships.
+- Handles complex interactions.
+
+3. XGBoost
+Advanced model
+- Gradient boosting.
+- Learns complex patterns.
+- Supports class-imbalance weighting.
+- Strong candidate for fraud detection.
+
+
+For Credit risk::::
+Unlike fraud detection, this dataset contains both numerical and categorical columns.
+
+We need:
+- Median imputation for missing numerical values.
+- Most-frequent imputation for categorical values.
+- One-hot encoding for categorical columns.
+- Standard scaling for numerical inputs to Logistic Regression.
+
+
+
+Evaluate both models
+
+The most important metrics are:
+Metric	Interpretation
+Precision	Of flagged transactions, how many are fraud?
+Recall	Of actual fraud cases, how many are detected?
+F1	Balance between precision and recall
+PR-AUC	Quality of ranking in imbalanced data
+ROC-AUC	Overall ranking discrimination
+
+
+Fraud evaluation
+The most important metrics are:
+Metric	Interpretation
+Precision	Of flagged transactions, how many are fraud?
+Recall	Of actual fraud cases, how many are detected?
+F1	Balance between precision and recall
+PR-AUC	Quality of ranking in imbalanced data
+ROC-AUC	Overall ranking discrimination
+
+Credit evaluation
+Metric	Interpretation
+Precision	How many predicted defaults are actual defaults?
+Recall	How many actual defaults are identified?
+ROC-AUC	Ranking ability
+PR-AUC	Positive-class performance
+Brier score	Probability prediction quality
+Calibration	Whether predicted probabilities match observed frequencies
+
+
+
+for Credit risk:::
+Fault High:
+{
+    "features": {
+      "person_income": 24000,
+      "person_emp_length": 1.0,
+      "loan_amnt": 18000,
+      "loan_percent_income": 0.75,
+      "cb_person_cred_hist_length": 2,
+      "person_home_ownership": "RENT",
+      "loan_intent": "DEBTCONSOLIDATION",
+      "cb_person_default_on_file": "Y"
+    }
+  }
+
+
+Fault :::Medium
+{
+    "features": {
+      "person_income": 92000,
+      "person_emp_length": 7.0,
+      "loan_amnt": 10000,
+      "loan_percent_income": 0.11,
+      "cb_person_cred_hist_length": 8,
+      "person_home_ownership": "MORTGAGE",
+      "loan_intent": "HOMEIMPROVEMENT",
+      "cb_person_default_on_file": "N"
+    }
+}
+Fault :: Low::
+{
+    "features": {
+      "person_income": 120000,
+      "person_emp_length": 10.0,
+      "loan_amnt": 6000,
+      "loan_percent_income": 0.05,
+      "cb_person_cred_hist_length": 12,
+      "person_home_ownership": "OWN",
+      "loan_intent": "EDUCATION",
+      "cb_person_default_on_file": "N"
+    }
+  }
+
+  for Fraud tracaction::
+  Problity High::
+  {
+    "features": {
+      "Time": 406.0,
+      "V1": -2.312227,
+      "V2": 1.951992,
+      "V3": -1.609851,
+      "V4": 3.997906,
+      "V5": -0.522188,
+      "V6": -1.426545,
+      "V7": -2.537387,
+      "V8": 1.391657,
+      "V9": -2.770089,
+      "V10": -2.772272,
+      "V11": 3.202033,
+      "V12": -2.899907,
+      "V13": -0.595222,
+      "V14": -4.289254,
+      "V15": 0.389724,
+      "V16": -1.140747,
+      "V17": -2.830056,
+      "V18": -0.016822,
+      "V19": 0.416956,
+      "V20": 0.126911,
+      "V21": 0.517232,
+      "V22": -0.035049,
+      "V23": -0.465211,
+      "V24": 0.320198,
+      "V25": 0.044519,
+      "V26": 0.177840,
+      "V27": 0.261145,
+      "V28": -0.143276,
+      "Amount":500000
+    }
+}
+
+  Problity Low:::
+  {"features":{"Time":1000,"Amount":5000,"V1":0,
+  "V2":0,"V3":0,"V4":0,"V5":0,"V6":0,"V7":0,"V8":0,"V9":0,
+  "V10":0,"V11":0,"V12":0,"V13":0,"V14":0,"V15":0,"V16":0,
+  "V17":0,"V18":0,"V19":0,"V20":0,"V21":0,"V22":0,"V23":0,
+  "V24":0,"V25":0,"V26":0,"V27":0,"V28":0}
+}
+
+Probability Medium:::
+{
+    "features": {
+      "Time": 3400.0,
+      "V1": -1.15,
+      "V2": 0.95,
+      "V3": -0.85,
+      "V4": 1.65,
+      "V5": -0.45,
+      "V6": -0.55,
+      "V7": -0.90,
+      "V8": 0.35,
+      "V9": -0.60,
+      "V10": -1.10,
+      "V11": 1.25,
+      "V12": -1.35,
+      "V13": -0.15,
+      "V14": -1.85,
+      "V15": 0.20,
+      "V16": -0.75,
+      "V17": -1.40,
+      "V18": -0.25,
+      "V19": 0.15,
+      "V20": 0.08,
+      "V21": 0.22,
+      "V22": -0.05,
+      "V23": -0.12,
+      "V24": 0.05,
+      "V25": 0.04,
+      "V26": 0.08,
+      "V27": 0.10,
+      "V28": -0.05,
+      "Amount": 850.0
+    }
+  }
