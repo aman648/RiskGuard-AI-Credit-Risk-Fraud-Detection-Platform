@@ -1,0 +1,206 @@
+# RiskGuard AI
+
+RiskGuard AI is a full-stack application for identifying potentially fraudulent card transactions and estimating credit default risk. It brings together a React dashboard, a Flask API, and trained machine-learning models in one project.
+
+> Model predictions support human review. They should never be treated as an automatic final decision about a customer.
+
+## What the app does
+
+- Users register and log in with JWT authentication.
+- Fraud and credit requests are validated by the Flask backend.
+- Saved machine-learning pipelines return probability scores.
+- The React interface presents risk levels, alerts, transactions, customers, and dashboard information.
+- The backend stores users, customers, transactions, predictions, alerts, and audit-related records in SQLite locally or PostgreSQL in a configured environment.
+
+## Project layout
+
+```text
+RiskGuard AI/
+├── Fraud_Detection/       Fraud training and evaluation scripts
+├── credit_risk/           Credit-risk training and evaluation scripts
+├── datasets/              Source CSV datasets
+├── app/ml/artifacts/      Saved Joblib models and metadata
+├── backend/               Flask REST API and SQLite database
+└── frontend 2/            React and TypeScript interface
+```
+
+## Machine-learning approach
+
+### Fraud detection
+
+Fraud is an unusually rare event. This project therefore uses the available transaction variables to estimate the probability that `Class == 1`.
+
+The fraud data is sorted by `Time` and split chronologically:
+
+- 70% for training
+- 15% for validation
+- 15% for testing
+
+This avoids a common mistake: training on later activity and then using earlier activity for testing. The project compares:
+
+- Logistic regression
+- Random forest
+- XGBoost
+
+Logistic regression scales features. Random forest and XGBoost learn nonlinear relationships. XGBoost also uses class weighting because fraudulent examples are much less common than normal transactions.
+
+### Credit-risk estimation
+
+The credit model predicts `loan_status` using income, employment length, loan amount, loan-to-income ratio, credit-history length, home ownership, loan purpose, and previous default status.
+
+Numeric values are median-imputed and standardized. Categorical values are most-frequent-imputed and converted to numeric columns using one-hot encoding. These steps run inside the saved pipeline, so preprocessing and prediction stay consistent.
+
+The credit data is divided into:
+
+- 80% training and temporary data
+- 50% of the temporary data for validation
+- 50% of the temporary data for testing
+
+The project compares logistic regression, random forest, and XGBoost. It selects the credit model using PR-AUC on validation data.
+
+### The basic mathematics
+
+A model produces a probability $p$ between 0 and 1.
+
+- For fraud, $p$ estimates the likelihood that a transaction is fraudulent.
+- For credit risk, $p$ estimates the likelihood that a loan will default.
+
+A binary prediction is made with a threshold:
+
+$$
+\hat{y} =
+\begin{cases}
+1 & p \geq t \\
+0 & p < t
+\end{cases}
+$$
+
+The code initially uses $t = 0.50$, while the API's demonstration risk bands are currently separate: 0.01/0.50 for fraud and 0.10/0.30 for credit. These thresholds should be reviewed using validation data and organizational policy because changing $t$ changes the balance between false alarms and missed risks.
+
+### Metrics used
+
+- **Precision:** of the cases identified as positive, how many were actually positive?
+- **Recall:** of all positive cases, how many did the model find?
+- **PR-AUC:** summarizes precision and recall across thresholds. This is especially useful for rare-event problems such as fraud.
+- **ROC-AUC:** measures how well the model separates positive and negative cases across thresholds.
+- **Brier score:** measures the accuracy of probability estimates. Lower is better.
+- **Confusion matrix:** shows true positives, true negatives, false positives, and false negatives.
+
+Because a wrong rejection can be costly in credit lending and a missed fraud can be costly in transactions, a model should be evaluated under the real cost of each error—not by accuracy alone.
+
+## Set up the project
+
+Use Python 3.12 and Node.js 20.
+
+From the project root:
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+### Train the models
+
+Train fraud:
+
+```bash
+cd Fraud_Detection
+python train.py
+python evaluate.py
+```
+
+Train credit:
+
+```bash
+cd ../credit_risk
+python train.py
+python predict.py
+python evaluate.py
+```
+
+The saved artifacts should be created in:
+
+```text
+app/ml/artifacts/fraud/fraud_model.joblib
+app/ml/artifacts/credit/credit_model.joblib
+```
+
+### Run the backend
+
+```bash
+cd backend
+cp .env.example .env
+python run.py
+```
+
+Set these values in `backend/.env`:
+
+```dotenv
+FRAUD_MODEL_PATH=/absolute/path/to/app/ml/artifacts/fraud/fraud_model.joblib
+CREDIT_MODEL_PATH=/absolute/path/to/app/ml/artifacts/credit/credit_model.joblib
+CORS_ORIGINS=http://localhost:5173
+```
+
+Backend health check:
+
+```text
+http://127.0.0.1:5000/api/v1/health
+```
+
+### Run the frontend
+
+```bash
+cd "frontend 2"
+npm install
+cp .env.example .env
+npm run dev
+```
+
+Open:
+
+```text
+http://localhost:5173
+```
+
+Set `VITE_API_BASE_URL=http://127.0.0.1:5000/api/v1` in `frontend 2/.env`.
+
+## Try the API
+
+Register:
+
+```bash
+curl -X POST http://127.0.0.1:5000/api/v1/auth/register \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"analyst@example.com","password":"ChangeThisPassword123","full_name":"Demo Analyst"}'
+```
+
+Log in:
+
+```bash
+curl -X POST http://127.0.0.1:5000/api/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"analyst@example.com","password":"ChangeThisPassword123"}'
+```
+
+Copy the `access_token` from the response and replace `TOKEN` below.
+
+Credit prediction:
+
+```bash
+curl -X POST http://127.0.0.1:5000/api/v1/credit/predict \
+  -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer TOKEN' \
+  -d '{"features":{"person_income":50000,"person_emp_length":5,"loan_amnt":12000,"loan_percent_income":0.24,"cb_person_cred_hist_length":8,"person_home_ownership":"RENT","loan_intent":"EDUCATION","cb_person_default_on_file":"N"}}'
+```
+
+## Before production
+
+- Use HTTPS and secure secret management.
+- Use a PostgreSQL database instead of SQLite.
+- Store production tokens in secure cookies or another approved secure flow.
+- Restrict public registration and apply role-based permissions.
+- Add input schemas and rate limits.
+- Validate and calibrate the models on representative future data.
+- Review false positives, false negatives, fairness, privacy, and audit requirements.
+- Obtain approval for every risk threshold and lending or fraud decision policy.
