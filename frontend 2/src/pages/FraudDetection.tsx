@@ -1,31 +1,20 @@
 
 import { useState } from 'react';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
 import * as XLSX from 'xlsx';
 
-import { predictFraud } from '../api/fraudApi';
+import { createPredictionRun } from '../api/predictionRunsApi';
+import { PredictionRunsPanel } from '../components/common/PredictionRunsPanel';
 import type { PredictionResult } from '../types';
 import { PageHeader, StatusPill } from '../components/common/UI';
 
 import {
   AlertTriangle,
-  ShieldCheck,
-  ScanLine,
   Upload,
   FileSpreadsheet,
   Download,
   Loader2,
   XCircle,
 } from 'lucide-react';
-
-const schema = z.object({
-  amount: z.coerce.number().positive('Amount must be greater than zero'),
-  transaction_time: z.string().optional(),
-});
-
-type Form = z.infer<typeof schema>;
 
 type BulkResult = {
   row: number;
@@ -38,7 +27,7 @@ type BulkResult = {
 const normalizeKey = (key: string) =>
   key.trim().toLowerCase().replace(/\s+/g, '_');
 
-function getClassification(result?: PredictionResult) {
+function getClassification(result?: PredictionResult | null) {
   if (!result) return 'Error';
 
   return String(
@@ -49,7 +38,7 @@ function getClassification(result?: PredictionResult) {
   );
 }
 
-function getProbability(result?: PredictionResult): number | null {
+function getProbability(result?: PredictionResult | null): number | null {
   if (!result) return null;
 
   const value =
@@ -64,7 +53,7 @@ function getProbability(result?: PredictionResult): number | null {
   return value <= 1 ? value * 100 : value;
 }
 
-function isHighRisk(result?: PredictionResult) {
+function isHighRisk(result?: PredictionResult | null) {
   return /high|fraud|critical/i.test(getClassification(result));
 }
 
@@ -74,67 +63,13 @@ function escapeCsv(value: unknown) {
 }
 
 export default function FraudDetection() {
-  const [result, setResult] = useState<PredictionResult | null>(null);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  const [features, setFeatures] = useState<Record<string, string>>({});
-
   // Bulk upload state
   const [bulkRows, setBulkRows] = useState<BulkResult[]>([]);
   const [fileName, setFileName] = useState('');
   const [bulkError, setBulkError] = useState('');
   const [bulkBusy, setBulkBusy] = useState(false);
   const [progress, setProgress] = useState(0);
-
-  const {
-    register,
-    handleSubmit,
-    formState: { errors },
-  } = useForm<
-    z.input<typeof schema>,
-    unknown,
-    z.output<typeof schema>
-  >({
-    resolver: zodResolver(schema),
-    defaultValues: {
-      transaction_time: new Date().toISOString().slice(0, 16),
-    },
-  });
-
-  // Existing single-transaction prediction
-  const submit = async (v: Form) => {
-    setBusy(true);
-    setError('');
-    setResult(null);
-
-    try {
-      const payload: Record<string, unknown> = {
-        amount: v.amount,
-      };
-
-      if (v.transaction_time) {
-        payload.transaction_time = v.transaction_time;
-      }
-
-      Object.entries(features).forEach(([key, value]) => {
-        if (value.trim() !== '') {
-          payload[key] = Number(value);
-        }
-      });
-
-      setResult(await predictFraud(payload));
-    } catch (e) {
-      setError(
-        e instanceof Error
-          ? e.message
-          : 'Prediction request failed'
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
+  const [runsRefreshKey, setRunsRefreshKey] = useState(0);
   // Read CSV or Excel file
   const readTransactionFile = async (file: File) => {
     const extension = file.name.split('.').pop()?.toLowerCase();
@@ -194,39 +129,36 @@ export default function FraudDetection() {
       throw new Error('Invalid transaction amount');
     }
 
-    const payload: Record<string, unknown> = { amount };
-
-    const transactionTime = row.transaction_time;
-
-    if (transactionTime !== undefined && transactionTime !== '') {
-      const parsedTime =
-        transactionTime instanceof Date
-          ? transactionTime.toISOString()
-          : String(transactionTime);
-
-      payload.transaction_time = parsedTime;
+    const timeValue = row.time;
+    if (timeValue === undefined || timeValue === '') {
+      throw new Error('Missing required model feature: Time');
+    }
+    const time = Number(timeValue);
+    if (!Number.isFinite(time)) {
+      throw new Error('Invalid value in Time');
     }
 
-    // Include any V1-V28 columns present in the spreadsheet
+    // Send the exact feature names and order used by the fitted model.
+    const payload: Record<string, unknown> = { Time: time };
     for (let i = 1; i <= 28; i++) {
       const key = `v${i}`;
       const value = row[key];
 
-      if (value !== undefined && value !== '') {
-        const number = Number(value);
-
-        if (!Number.isFinite(number)) {
-          throw new Error(`Invalid value in V${i}`);
-        }
-
-        payload[`V${i}`] = number;
+      if (value === undefined || value === '') {
+        throw new Error(`Missing required model feature: V${i}`);
       }
+      const number = Number(value);
+      if (!Number.isFinite(number)) {
+        throw new Error(`Invalid value in V${i}`);
+      }
+      payload[`V${i}`] = number;
     }
+    payload.Amount = amount;
 
     return { payload, amount };
   };
 
-  // Process the transactions in small batches
+  // Analyze and save the entire uploaded file as one owned run.
   const handleBulkAnalysis = async (file: File) => {
     setBulkBusy(true);
     setBulkError('');
@@ -237,55 +169,31 @@ export default function FraudDetection() {
     try {
       const rows = await readTransactionFile(file);
 
-      const results: BulkResult[] = new Array(rows.length);
-      const batchSize = 5;
-
-      for (let start = 0; start < rows.length; start += batchSize) {
-        const batch = rows.slice(start, start + batchSize);
-
-        const batchResults = await Promise.all(
-          batch.map(async (row, index): Promise<BulkResult> => {
-            const rowNumber = start + index + 2;
-
-            try {
-              const { payload, amount } = createPayload(row);
-              const prediction = await predictFraud(payload);
-
-              return {
-                row: rowNumber,
-                amount,
-                transaction_time: String(row.transaction_time ?? ''),
-                prediction,
-              };
-            } catch (e) {
-              return {
-                row: rowNumber,
-                amount:
-                  Number.isFinite(Number(row.amount))
-                    ? Number(row.amount)
-                    : null,
-                transaction_time: String(row.transaction_time ?? ''),
-                error:
-                  e instanceof Error
-                    ? e.message
-                    : 'Transaction analysis failed',
-              };
-            }
-          })
-        );
-
-        batchResults.forEach((item, index) => {
-          results[start + index] = item;
-        });
-
-        setProgress(
-          Math.round(
-            (Math.min(start + batch.length, rows.length) / rows.length) * 100
-          )
-        );
-
-        setBulkRows([...results.filter(Boolean)]);
-      }
+      const uploadRows = rows.map((row) => {
+        try {
+          return { features: createPayload(row).payload };
+        } catch {
+          // Persist malformed rows too, so the run report records a row-level error.
+          return { features: row };
+        }
+      });
+      const savedRun = await createPredictionRun('fraud', file.name, uploadRows);
+      const results: BulkResult[] = savedRun.items.map((item) => ({
+        row: item.row_number + 1,
+        amount: Number(item.features.Amount ?? item.features.amount) || null,
+        transaction_time: String(item.features.Time ?? ''),
+        prediction: item.probability == null ? undefined : {
+          probability: item.probability,
+          fraud_probability: item.probability,
+          risk_level: item.risk_level ?? undefined,
+          risk_category: item.risk_level ?? undefined,
+          prediction: item.decision ?? undefined,
+        },
+        error: item.error ?? undefined,
+      }));
+      setBulkRows(results);
+      setProgress(100);
+      setRunsRefreshKey((key) => key + 1);
     } catch (e) {
       setBulkError(
         e instanceof Error ? e.message : 'Unable to process the uploaded file'
@@ -348,22 +256,14 @@ export default function FraudDetection() {
   const lowRiskRows = successfulRows.length - flaggedRows.length;
   const failedRows = bulkRows.filter((r) => r.error).length;
 
-  const classification = String(
-    result?.risk_category ??
-    result?.risk_level ??
-    result?.prediction ??
-    'Unknown'
-  );
-
-  const high = isHighRisk(result);
-  const probability = getProbability(result);
-
   return (
     <>
       <PageHeader
         title="Fraud detection"
         subtitle="Analyze individual transactions or upload a spreadsheet for bulk fraud screening."
       />
+
+      <PredictionRunsPanel modelType="fraud" refreshKey={runsRefreshKey} />
 
       {/* BULK TRANSACTION UPLOAD */}
       <section className="panel" style={{ marginBottom: 24 }}>
@@ -382,10 +282,10 @@ export default function FraudDetection() {
         <div className="notice">
           <AlertTriangle size={17} />
           <p>
-            <b>File format:</b> Include an <code>amount</code> column.
-            You can also include <code>transaction_time</code> and
-            model features <code>V1</code> through <code>V28</code>.
-            Use the exact feature format expected by your backend model.
+            <b>Required file columns:</b> Include <code>Time</code>, <code>Amount</code>,
+            and every model feature from <code>V1</code> through <code>V28</code>.
+            Values must use the same format as the training dataset; the app
+            cannot safely invent missing model inputs.
           </p>
         </div>
 
@@ -579,104 +479,6 @@ export default function FraudDetection() {
           </>
         )}
       </section>
-
-
-        {/**/}
-        <div className="result-column">
-          <section className="panel result-panel">
-            <div className="panel-head">
-              <div>
-                <h3>Prediction result</h3>
-                <p>Live response from /fraud/predict</p>
-              </div>
-
-              <ShieldCheck size={20} className="muted-icon" />
-            </div>
-
-            {result ? (
-              <div className="prediction">
-                <div
-                  className={`result-banner ${
-                    high ? 'danger' : 'success'
-                  }`}
-                >
-                  {high ? <AlertTriangle /> : <ShieldCheck />}
-
-                  <div>
-                    <b>
-                      {high
-                        ? 'High-risk transaction'
-                        : classification}
-                    </b>
-
-                    <small>
-                      {high
-                        ? 'Analyst review is recommended.'
-                        : 'Prediction returned by the fraud model.'}
-                    </small>
-                  </div>
-                </div>
-
-                <div className="result-stat">
-                  <span>Fraud probability</span>
-                  <strong>
-                    {probability === null
-                      ? 'Not supplied'
-                      : `${probability.toFixed(2)}%`}
-                  </strong>
-                </div>
-
-                <div className="result-stat">
-                  <span>Risk classification</span>
-                  <StatusPill
-                    value={
-                      result.risk_category ??
-                      result.risk_level ??
-                      classification
-                    }
-                  />
-                </div>
-
-                <div className="result-stat">
-                  <span>Model</span>
-                  <b>
-                    {String(
-                      result.model_name ??
-                      result.model ??
-                      'Not supplied'
-                    )}
-                  </b>
-                </div>
-
-                <details>
-                  <summary>Raw API response</summary>
-                  <pre>{JSON.stringify(result, null, 2)}</pre>
-                </details>
-              </div>
-            ) : (
-              <div className="result-placeholder">
-                <div>
-                  <ScanLine size={28} />
-                </div>
-
-                <b>Awaiting transaction</b>
-                <p>
-                  Submit a transaction to see the model response here.
-                </p>
-              </div>
-            )}
-          </section>
-
-          <div className="notice">
-            <AlertTriangle size={17} />
-            <p>
-              <b>Analyst guidance</b> — A model score is a signal for
-              investigation. Review transaction context and organizational
-              policy before taking action.
-            </p>
-          </div>
-        </div>
-      
     </>
   );
 }
