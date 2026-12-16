@@ -27,7 +27,7 @@ class Customer(db.Model):
     email = db.Column(db.String(255))
     created_at = db.Column(db.DateTime(timezone=True), default=utcnow, nullable=False)
     def to_dict(self):
-        return {"id": self.id, "external_ref": self.external_ref, "full_name": self.full_name, "email": self.email}
+        return {"id": self.id, "external_ref": self.external_ref, "name": self.full_name, "full_name": self.full_name, "email": self.email, "created_at": self.created_at.isoformat()}
 
 class Transaction(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -48,8 +48,56 @@ class LoanApplication(db.Model):
     def to_dict(self):
         return {"id": self.id, "customer_id": self.customer_id, "loan_amount": self.loan_amount, "payload": self.payload, "created_at": self.created_at.isoformat()}
 
+class PredictionRun(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
+    model_type = db.Column(db.String(20), nullable=False, index=True)
+    file_name = db.Column(db.String(255), nullable=False)
+    total_rows = db.Column(db.Integer, nullable=False, default=0)
+    successful_rows = db.Column(db.Integer, nullable=False, default=0)
+    failed_rows = db.Column(db.Integer, nullable=False, default=0)
+    created_at = db.Column(db.DateTime(timezone=True), default=utcnow, nullable=False)
+    items = db.relationship("PredictionRunItem", backref="run", cascade="all, delete-orphan", lazy=True)
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "model_type": self.model_type,
+            "file_name": self.file_name,
+            "total_rows": self.total_rows,
+            "successful_rows": self.successful_rows,
+            "failed_rows": self.failed_rows,
+            "created_at": self.created_at.isoformat(),
+        }
+
+class PredictionRunItem(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    run_id = db.Column(db.Integer, db.ForeignKey("prediction_run.id"), nullable=False, index=True)
+    row_number = db.Column(db.Integer, nullable=False)
+    features = db.Column(db.JSON, nullable=False)
+    probability = db.Column(db.Float)
+    risk_level = db.Column(db.String(20))
+    decision = db.Column(db.String(30))
+    error = db.Column(db.String(500))
+    created_at = db.Column(db.DateTime(timezone=True), default=utcnow, nullable=False)
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "row_number": self.row_number,
+            "features": self.features,
+            "probability": self.probability,
+            "risk_level": self.risk_level,
+            "decision": self.decision,
+            "error": self.error,
+            "created_at": self.created_at.isoformat(),
+        }
+
 class FraudPrediction(db.Model):
     id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True, index=True)
+    run_id = db.Column(db.Integer, db.ForeignKey("prediction_run.id"), nullable=True, index=True)
+    features = db.Column(db.JSON)
     transaction_id = db.Column(db.Integer, db.ForeignKey("transaction.id"), nullable=True)
     probability = db.Column(db.Float, nullable=False)
     risk_level = db.Column(db.String(20), nullable=False)
@@ -58,10 +106,14 @@ class FraudPrediction(db.Model):
     created_at = db.Column(db.DateTime(timezone=True), default=utcnow, nullable=False)
     alerts = db.relationship("Alert", backref="fraud_prediction", lazy=True)
     def to_dict(self):
-        return {"id": self.id, "transaction_id": self.transaction_id, "fraud_probability": self.probability, "risk_level": self.risk_level, "decision": self.decision, "model_version": self.model_version, "created_at": self.created_at.isoformat()}
+        return {"id": self.id, "transaction_id": self.transaction_id, "run_id": self.run_id, "features": self.features, "fraud_probability": self.probability, "probability": self.probability, "risk_level": self.risk_level, "decision": self.decision, "model_version": self.model_version, "created_at": self.created_at.isoformat()}
 
 class CreditPrediction(db.Model):
     id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True, index=True)
+    run_id = db.Column(db.Integer, db.ForeignKey("prediction_run.id"), nullable=True, index=True)
+    customer_name = db.Column(db.String(160))
+    features = db.Column(db.JSON)
     application_id = db.Column(db.Integer, db.ForeignKey("loan_application.id"), nullable=True)
     probability = db.Column(db.Float, nullable=False)
     risk_level = db.Column(db.String(20), nullable=False)
@@ -70,7 +122,7 @@ class CreditPrediction(db.Model):
     created_at = db.Column(db.DateTime(timezone=True), default=utcnow, nullable=False)
     alerts = db.relationship("Alert", backref="credit_prediction", lazy=True)
     def to_dict(self):
-        return {"id": self.id, "application_id": self.application_id, "default_probability": self.probability, "risk_level": self.risk_level, "decision": self.decision, "model_version": self.model_version, "created_at": self.created_at.isoformat()}
+        return {"id": self.id, "application_id": self.application_id, "run_id": self.run_id, "customer_name": self.customer_name, "features": self.features, "default_probability": self.probability, "probability": self.probability, "risk_level": self.risk_level, "decision": self.decision, "model_version": self.model_version, "created_at": self.created_at.isoformat()}
 
 class Alert(db.Model):
     id = db.Column(db.Integer, primary_key=True)
