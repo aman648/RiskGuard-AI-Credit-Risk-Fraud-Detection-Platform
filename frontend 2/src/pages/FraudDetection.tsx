@@ -356,13 +356,23 @@ export default function FraudDetection() {
                 </p>
               </div>
 
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={downloadReport}
-              >
-                <Download size={16} /> Download CSV report
-              </button>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setBulkRows([])}
+                  aria-label="Close analysis results"
+                >
+                  <X size={16} /> Close results
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={downloadReport}
+                >
+                  <Download size={16} /> Download CSV report
+                </button>
+              </div>
             </div>
 
             <div style={{ overflowX: 'auto' }}>

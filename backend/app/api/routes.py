@@ -439,7 +439,7 @@ def dashboard_stats():
         risk_counts[prediction.risk_level] = risk_counts.get(prediction.risk_level, 0) + 1
     return jsonify({
         "total_customers": db.session.query(func.count(Customer.id)).scalar() or 0,
-        "total_transactions": db.session.query(func.count(Transaction.id)).scalar() or 0,
+        "total_transactions": len(fraud_predictions),
         "total_fraud_predictions": len(fraud_predictions),
         "total_credit_assessments": len(credit_predictions),
         "open_fraud_alerts": db.session.query(func.count(Alert.id)).join(FraudPrediction, Alert.fraud_prediction_id == FraudPrediction.id).filter(Alert.alert_type == "fraud", Alert.status == "open").scalar() or 0,

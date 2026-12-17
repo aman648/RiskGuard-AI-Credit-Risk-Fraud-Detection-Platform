@@ -127,6 +127,7 @@ def test_fraud_alert_is_visible_and_reviewable(client, app):
 
     dashboard = client.get("/api/v1/dashboard/stats", headers=headers)
     assert dashboard.status_code == 200
+    assert dashboard.json["total_transactions"] == 1
     assert len(dashboard.json["recent_alerts"]) == 1
     assert dashboard.json["recent_alerts"][0]["title"] == "Transaction fraud alert"
 
