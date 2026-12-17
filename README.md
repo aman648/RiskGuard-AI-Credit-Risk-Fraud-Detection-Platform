@@ -2,6 +2,16 @@
 
 RiskGuard AI is a full-stack application for identifying potentially fraudulent card transactions and estimating credit default risk. It brings together a React dashboard, a Flask API, and trained machine-learning models in one project.
 
+
+
+
+https://github.com/user-attachments/assets/3c8ae595-a15c-48c1-888d-e2ee5034a2b3
+
+
+
+
+
+
 > Model predictions support human review. They should never be treated as an automatic final decision about a customer.
 
 ## What the app does
