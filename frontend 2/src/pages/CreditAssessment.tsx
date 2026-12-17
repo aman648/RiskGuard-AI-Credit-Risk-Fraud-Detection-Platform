@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { deleteCreditPrediction, deleteCreditPredictions, getCreditHistory, predictCredit } from '../api/creditApi';
 import type { PredictionResult, CreditPredictionRecord } from '../types';
 import { PageHeader, StatusPill } from '../components/common/UI';
-import { AlertTriangle, ClipboardCheck, ShieldCheck, Upload, X } from 'lucide-react';
+import { ClipboardCheck, ShieldCheck, Upload, X } from 'lucide-react';
 
 const schema = z.object({
   customer_name: z.string().trim().min(2, 'Enter the customer name'),
@@ -156,7 +156,6 @@ export default function CreditAssessment() {
               <details><summary>Prediction details</summary><pre>{JSON.stringify(result, null, 2)}</pre></details>
             </div> : <div className="result-placeholder"><div><ClipboardCheck size={28} /></div><b>Awaiting assessment</b><p>Submit a borrower profile to view the model result.</p></div>}
           </section>
-          <div className="notice"><AlertTriangle size={17} /><p><b>Decision-support only</b> — Do not use this score as an automatic approval or rejection.</p></div>
         </div>
       </div>
       <section className="panel">
