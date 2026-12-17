@@ -23,3 +23,8 @@ export async function getPredictionRun(runId: number) {
   const { data } = await api.get(`/prediction-runs/${runId}`);
   return unwrap<PredictionRunDetails>(data);
 }
+
+export async function deletePredictionRun(runId: number) {
+  const { data } = await api.delete(`/prediction-runs/${runId}`);
+  return unwrap<{ deleted: boolean; id: number }>(data);
+}

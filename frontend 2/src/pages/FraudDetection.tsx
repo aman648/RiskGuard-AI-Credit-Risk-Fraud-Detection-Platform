@@ -14,6 +14,7 @@ import {
   Download,
   Loader2,
   XCircle,
+  X,
 } from 'lucide-react';
 
 type BulkResult = {
@@ -66,9 +67,10 @@ export default function FraudDetection() {
   // Bulk upload state
   const [bulkRows, setBulkRows] = useState<BulkResult[]>([]);
   const [fileName, setFileName] = useState('');
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [validationIssues, setValidationIssues] = useState<string[]>([]);
   const [bulkError, setBulkError] = useState('');
   const [bulkBusy, setBulkBusy] = useState(false);
-  const [progress, setProgress] = useState(0);
   const [runsRefreshKey, setRunsRefreshKey] = useState(0);
   // Read CSV or Excel file
   const readTransactionFile = async (file: File) => {
@@ -159,25 +161,37 @@ export default function FraudDetection() {
   };
 
   // Analyze and save the entire uploaded file as one owned run.
-  const handleBulkAnalysis = async (file: File) => {
+  const handleBulkAnalysis = async () => {
+    if (!selectedFile) return;
     setBulkBusy(true);
     setBulkError('');
     setBulkRows([]);
-    setProgress(0);
-    setFileName(file.name);
 
     try {
-      const rows = await readTransactionFile(file);
-
-      const uploadRows = rows.map((row) => {
+      const rows = await readTransactionFile(selectedFile);
+      if (rows.length > 5000) throw new Error('A run can contain at most 5,000 rows.');
+      const requiredColumns = ['time', 'amount', ...Array.from({ length: 28 }, (_, index) => `v${index + 1}`)];
+      const headers = new Set(rows.flatMap((row) => Object.keys(row)));
+      const missingColumns = requiredColumns.filter((column) => !headers.has(column));
+      const rowIssues = rows.flatMap((row, index) => {
         try {
-          return { features: createPayload(row).payload };
-        } catch {
-          // Persist malformed rows too, so the run report records a row-level error.
-          return { features: row };
+          createPayload(row);
+          return [];
+        } catch (issue) {
+          return [`Row ${index + 2}: ${issue instanceof Error ? issue.message : 'Invalid input value'}`];
         }
       });
-      const savedRun = await createPredictionRun('fraud', file.name, uploadRows);
+      const problems = [
+        ...missingColumns.map((column) => `Missing required column: ${column === 'time' ? 'Time' : column === 'amount' ? 'Amount' : column.toUpperCase()}`),
+        ...rowIssues.slice(0, 20),
+        ...(rowIssues.length > 20 ? [`And ${rowIssues.length - 20} more rows with invalid values.`] : []),
+      ];
+      if (problems.length) {
+        setValidationIssues(problems);
+        return;
+      }
+      const uploadRows = rows.map((row) => ({ features: createPayload(row).payload }));
+      const savedRun = await createPredictionRun('fraud', selectedFile.name, uploadRows);
       const results: BulkResult[] = savedRun.items.map((item) => ({
         row: item.row_number + 1,
         amount: Number(item.features.Amount ?? item.features.amount) || null,
@@ -192,7 +206,8 @@ export default function FraudDetection() {
         error: item.error ?? undefined,
       }));
       setBulkRows(results);
-      setProgress(100);
+      setFileName(selectedFile.name);
+      setSelectedFile(null);
       setRunsRefreshKey((key) => key + 1);
     } catch (e) {
       setBulkError(
@@ -260,64 +275,27 @@ export default function FraudDetection() {
     <>
       <PageHeader
         title="Fraud detection"
-        subtitle="Analyze individual transactions or upload a spreadsheet for bulk fraud screening."
+        subtitle="Upload and validate transaction data, then explicitly start a fraud analysis."
       />
 
-      <PredictionRunsPanel modelType="fraud" refreshKey={runsRefreshKey} />
-
-      {/* BULK TRANSACTION UPLOAD */}
-      <section className="panel" style={{ marginBottom: 24 }}>
+      <section className="panel">
         <div className="panel-head">
           <div>
             <h3>
-              <FileSpreadsheet size={18} /> Please upload File
+              <Upload size={17} /> Upload transaction file
             </h3>
             <p>
-              Upload a CSV or Excel file to analyze multiple transactions.
+              Prediction starts only when you choose Start analysis.
             </p>
           </div>
-          <span className="optional-tag"></span>
         </div>
 
-        <div className="notice">
-          <AlertTriangle size={17} />
-          <p>
-            <b>Required file columns:</b> Include <code>Time</code>, <code>Amount</code>,
-            and every model feature from <code>V1</code> through <code>V28</code>.
-            Values must use the same format as the training dataset; the app
-            cannot safely invent missing model inputs.
-          </p>
-        </div>
-
-        <div
-          style={{
-            border: '2px dashed #159b73',
-            borderRadius: 12,
-            padding: 28,
-            textAlign: 'center',
-            marginTop: 18,
-          }}
-        >
-          <Upload size={32} style={{ margin: '0 auto 12px' }} />
-
-          <h3>Upload transaction file</h3>
-          <p>
-            Supported formats: CSV, XLSX and XLS
-          </p>
-
-          <label
-            className="btn btn-primary"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 8,
-              cursor: bulkBusy ? 'not-allowed' : 'pointer',
-              marginTop: 12,
-            }}
-          >
-            <Upload size={16} />
-            {bulkBusy ? 'Analyzing transactions...' : 'Choose file'}
-
+        <p className="muted">
+          Required columns: Time, Amount, and every model feature from V1 through V28. Use the same feature format as the training dataset. Supported files: CSV, XLSX, and XLS.
+        </p>
+        <div className="upload-select-row">
+          <label className="btn btn-secondary" style={{ cursor: bulkBusy ? 'not-allowed' : 'pointer' }}>
+            <Upload size={16} /> Choose file
             <input
               type="file"
               accept=".csv,.xlsx,.xls"
@@ -325,49 +303,22 @@ export default function FraudDetection() {
               hidden
               onChange={(e) => {
                 const file = e.target.files?.[0];
-
-                if (file) {
-                  void handleBulkAnalysis(file);
-                }
-
+                setSelectedFile(file ?? null);
+                setValidationIssues([]);
+                setBulkError('');
                 e.target.value = '';
               }}
             />
           </label>
-
-          {fileName && (
-            <p style={{ marginTop: 12 }}>
-              Selected file: <b>{fileName}</b>
-            </p>
-          )}
+          <span className="muted">{selectedFile?.name ?? fileName ?? 'No file selected'}</span>
+          <button type="button" className="btn btn-primary" disabled={!selectedFile || bulkBusy} onClick={() => void handleBulkAnalysis()}>
+            {bulkBusy ? <><Loader2 size={16} className="spin" /> Checking and analyzing…</> : <><FileSpreadsheet size={16} /> Start analysis</>}
+          </button>
         </div>
 
-        {bulkBusy && (
-          <div style={{ marginTop: 20 }}>
-            <p>
-              <Loader2
-                size={16}
-                style={{
-                  display: 'inline',
-                  verticalAlign: 'middle',
-                }}
-              />{' '}
-              Analyzing transactions: {progress}%
-            </p>
+        {bulkBusy && <div className="upload-progress"><Loader2 className="spin" size={16} /> Checking the file and running predictions only if all required data is valid.</div>}
 
-            <progress
-              value={progress}
-              max={100}
-              style={{ width: '100%', height: 10 }}
-            />
-          </div>
-        )}
-
-        {bulkError && (
-          <div className="inline-error" style={{ marginTop: 16 }}>
-            {bulkError}
-          </div>
-        )}
+        {bulkError && <div className="inline-error">{bulkError}</div>}
 
         {/* BULK SUMMARY */}
         {bulkRows.length > 0 && (
@@ -479,6 +430,22 @@ export default function FraudDetection() {
           </>
         )}
       </section>
+
+      {validationIssues.length > 0 && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setValidationIssues([]); }}>
+          <section className="modal upload-validation-modal" role="dialog" aria-modal="true" aria-labelledby="fraud-validation-title">
+            <div className="panel-head">
+              <div className="validation-heading"><div className="validation-icon"><AlertTriangle size={20} /></div><div><h3 id="fraud-validation-title">File needs attention</h3><p>No predictions were run or saved.</p></div></div>
+              <button className="icon-btn" type="button" aria-label="Close validation report" onClick={() => setValidationIssues([])}><X size={18} /></button>
+            </div>
+            <div className="validation-file-chip"><FileSpreadsheet size={16} /> {selectedFile?.name ?? 'Selected file'}</div>
+            <div className="validation-issue-list"><section><h4>Check these required columns and values</h4><ul>{validationIssues.map((issue) => <li key={issue}>{issue}</li>)}</ul></section></div>
+            <div className="validation-footer"><span>Correct the spreadsheet and select it again to retry.</span><button className="btn btn-primary" type="button" onClick={() => setValidationIssues([])}>Understood</button></div>
+          </section>
+        </div>
+      )}
+
+      <PredictionRunsPanel modelType="fraud" refreshKey={runsRefreshKey} />
     </>
   );
 }

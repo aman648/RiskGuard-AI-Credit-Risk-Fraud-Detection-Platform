@@ -29,19 +29,37 @@ def predict_for_run(model_type, features):
         return probability, classify(probability, 0.01, 0.50)
     return probability, classify(probability, 0.10, 0.30)
 
-def get_or_create_customer(name, email=None):
+def get_or_create_customer(name, email=None, source="manual"):
     normalized_name = str(name or "").strip()
     if not normalized_name:
         return None
     customer = Customer.query.filter(func.lower(Customer.full_name) == normalized_name.lower()).first()
     if customer:
-        if email and not customer.email:
-            customer.email = email
+        if email:
+            customer.email = str(email).strip().lower()[:255]
+        if source == "manual" and customer.external_ref and customer.external_ref.startswith("csv:"):
+            customer.external_ref = None
         return customer
-    customer = Customer(full_name=normalized_name[:160], email=(str(email).strip()[:255] if email else None))
+    external_ref = None
+    if source == "csv":
+        external_ref = ("csv:" + normalized_name.lower().replace(" ", "-"))[:80]
+        if Customer.query.filter_by(external_ref=external_ref).first():
+            external_ref = None
+    customer = Customer(full_name=normalized_name[:160], email=(str(email).strip().lower()[:255] if email else None), external_ref=external_ref)
     db.session.add(customer)
     db.session.flush()
     return customer
+
+def cleanup_orphan_csv_customers(names):
+    for name in set(filter(None, names)):
+        customer = Customer.query.filter(func.lower(Customer.full_name) == name.lower()).first()
+        if not customer or not customer.external_ref or not customer.external_ref.startswith("csv:"):
+            continue
+        remaining_prediction = CreditPrediction.query.filter(func.lower(CreditPrediction.customer_name) == name.lower()).first()
+        linked_loan = LoanApplication.query.filter_by(customer_id=customer.id).first()
+        linked_transaction = Transaction.query.filter_by(customer_id=customer.id).first()
+        if not remaining_prediction and not linked_loan and not linked_transaction:
+            db.session.delete(customer)
 
 @auth_bp.post("/auth/register")
 def register():
@@ -96,6 +114,46 @@ def list_customers():
     items = Customer.query.order_by(Customer.id.desc()).paginate(page=page, per_page=per_page, error_out=False)
     return jsonify({"items": [x.to_dict() for x in items.items], "page": page, "pages": items.pages, "per_page": per_page, "total": items.total})
 
+@customers_bp.get("/customers/<int:customer_id>/loans")
+@jwt_required()
+def list_customer_loans(customer_id):
+    customer = db.session.get(Customer, customer_id)
+    if not customer:
+        return jsonify({"error": "customer not found"}), 404
+    loan_applications = LoanApplication.query.filter_by(customer_id=customer.id).order_by(LoanApplication.created_at.desc()).all()
+    credit_predictions = CreditPrediction.query.filter(
+        func.lower(CreditPrediction.customer_name) == customer.full_name.lower()
+    ).order_by(CreditPrediction.created_at.desc()).all()
+    items = [
+        {
+            "id": f"application-{application.id}",
+            "record_type": "loan_application",
+            "loan_amount": application.loan_amount,
+            "risk_level": None,
+            "decision": None,
+            "probability": None,
+            "run_id": None,
+            "features": application.payload,
+            "created_at": application.created_at.isoformat(),
+        }
+        for application in loan_applications
+    ] + [
+        {
+            "id": f"assessment-{prediction.id}",
+            "record_type": "credit_assessment",
+            "loan_amount": (prediction.features or {}).get("loan_amnt"),
+            "risk_level": prediction.risk_level,
+            "decision": prediction.decision,
+            "probability": prediction.probability,
+            "run_id": prediction.run_id,
+            "features": prediction.features,
+            "created_at": prediction.created_at.isoformat(),
+        }
+        for prediction in credit_predictions
+    ]
+    items.sort(key=lambda item: item["created_at"], reverse=True)
+    return jsonify({"items": items, "total": len(items)})
+
 @transactions_bp.post("/transactions")
 @jwt_required()
 def create_transaction():
@@ -149,7 +207,19 @@ def credit_predict():
     customer_name = str(data.get("customer_name") or features.get("customer_name") or "").strip()
     if not customer_name:
         return jsonify({"error": "customer_name is required"}), 400
+    customer_email = str(data.get("customer_email") or data.get("email") or features.get("customer_email") or features.get("email") or "").strip()
+    if customer_email and ("@" not in customer_email or len(customer_email) > 255):
+        return jsonify({"error": "customer_email must be a valid email address"}), 400
     features = {key: value for key, value in features.items() if key != "customer_name"}
+    features = {key: value for key, value in features.items() if key not in ("customer_email", "email")}
+    try:
+        income = float(features.get("person_income"))
+        loan_amount = float(features.get("loan_amnt"))
+        if income <= 0 or loan_amount < 0:
+            raise ValueError()
+        features["loan_percent_income"] = loan_amount / income
+    except (TypeError, ValueError, ZeroDivisionError):
+        return jsonify({"error": "person_income must be positive and loan_amnt must be a valid non-negative number"}), 400
     try:
         probability = current_app.extensions["riskguard_models"].predict_probability("credit", features)
     except RuntimeError as exc:
@@ -157,7 +227,7 @@ def credit_predict():
     except Exception as exc:
         return jsonify({"error": "prediction_failed", "message": str(exc)}), 422
     level, decision = classify(probability, 0.10, 0.30)
-    get_or_create_customer(customer_name)
+    get_or_create_customer(customer_name, customer_email or None, "csv")
     prediction = CreditPrediction(user_id=current_user_id(), customer_name=customer_name, application_id=data.get("application_id"), features=features, probability=probability, risk_level=level, decision=decision, model_version="credit-v1")
     db.session.add(prediction)
     if level == "HIGH":
@@ -197,11 +267,21 @@ def create_prediction_run(model_type):
             continue
         try:
             customer_name = str(row.get("customer_name") or features.get("customer_name") or "").strip() if model_type == "credit" else ""
+            customer_email = str(row.get("customer_email") or row.get("email") or features.get("customer_email") or features.get("email") or "").strip() if model_type == "credit" else ""
             if model_type == "credit" and not customer_name:
                 raise ValueError("customer_name is required")
+            if model_type == "credit" and customer_email and ("@" not in customer_email or len(customer_email) > 255):
+                raise ValueError("customer_email must be a valid email address")
             features = {key: value for key, value in features.items() if key != "customer_name"}
+            features = {key: value for key, value in features.items() if key not in ("customer_email", "email")}
+            if model_type == "credit":
+                income = float(features.get("person_income"))
+                loan_amount = float(features.get("loan_amnt"))
+                if income <= 0 or loan_amount < 0:
+                    raise ValueError("person_income must be positive and loan_amnt must be non-negative")
+                features["loan_percent_income"] = loan_amount / income
             probability, (level, decision) = predict_for_run(model_type, features)
-            item = PredictionRunItem(run_id=run.id, row_number=row_number, features=features, probability=probability, risk_level=level, decision=decision)
+            item = PredictionRunItem(run_id=run.id, row_number=row_number, features={**features, **({"customer_name": customer_name, "customer_email": customer_email or None} if model_type == "credit" else {})}, probability=probability, risk_level=level, decision=decision)
             db.session.add(item)
             prediction_values = {
                 "user_id": run.user_id,
@@ -218,7 +298,7 @@ def create_prediction_run(model_type):
                 if level == "HIGH":
                     db.session.add(Alert(alert_type="fraud", message=f"High-risk fraud prediction in run {run.id}, row {row_number}", fraud_prediction=prediction))
             else:
-                get_or_create_customer(customer_name)
+                get_or_create_customer(customer_name, customer_email or None, "csv")
                 credit_prediction = CreditPrediction(**prediction_values, customer_name=customer_name)
                 db.session.add(credit_prediction)
                 if level == "HIGH":
@@ -250,6 +330,28 @@ def get_prediction_run(run_id):
     items = PredictionRunItem.query.filter_by(run_id=run.id).order_by(PredictionRunItem.row_number).all()
     return jsonify({"run": run.to_dict(), "items": [item.to_dict() for item in items]})
 
+@dashboard_bp.delete("/prediction-runs/<int:run_id>")
+@jwt_required()
+def delete_prediction_run(run_id):
+    run = PredictionRun.query.filter_by(id=run_id, user_id=current_user_id()).first()
+    if not run:
+        return jsonify({"error": "run not found"}), 404
+    fraud_predictions = FraudPrediction.query.filter_by(run_id=run.id).all()
+    credit_predictions = CreditPrediction.query.filter_by(run_id=run.id).all()
+    credit_customer_names = [prediction.customer_name for prediction in credit_predictions if prediction.customer_name]
+    fraud_ids = [prediction.id for prediction in fraud_predictions]
+    credit_ids = [prediction.id for prediction in credit_predictions]
+    if fraud_ids:
+        Alert.query.filter(Alert.fraud_prediction_id.in_(fraud_ids)).delete(synchronize_session=False)
+        FraudPrediction.query.filter(FraudPrediction.id.in_(fraud_ids)).delete(synchronize_session=False)
+    if credit_ids:
+        Alert.query.filter(Alert.credit_prediction_id.in_(credit_ids)).delete(synchronize_session=False)
+        CreditPrediction.query.filter(CreditPrediction.id.in_(credit_ids)).delete(synchronize_session=False)
+    cleanup_orphan_csv_customers(credit_customer_names)
+    db.session.delete(run)
+    db.session.commit()
+    return jsonify({"deleted": True, "id": run_id})
+
 @fraud_bp.get("/fraud/history")
 @jwt_required()
 def fraud_history():
@@ -261,21 +363,43 @@ def fraud_history():
 @jwt_required()
 def credit_history():
     page = max(request.args.get("page", 1, type=int), 1)
-    pagination = CreditPrediction.query.filter_by(user_id=current_user_id()).order_by(CreditPrediction.created_at.desc()).paginate(page=page, per_page=50, error_out=False)
-    return jsonify({"items": [prediction.to_dict() for prediction in pagination.items], "page": page, "pages": pagination.pages, "total": pagination.total})
+    per_page = min(max(request.args.get("per_page", 50, type=int), 1), 1000)
+    pagination_query = CreditPrediction.query.filter_by(user_id=current_user_id())
+    if request.args.get("manual", "false").lower() == "true":
+        pagination_query = pagination_query.filter(CreditPrediction.run_id.is_(None))
+    pagination = pagination_query.order_by(CreditPrediction.created_at.desc()).paginate(page=page, per_page=per_page, error_out=False)
+    return jsonify({"items": [prediction.to_dict() for prediction in pagination.items], "page": page, "pages": pagination.pages, "per_page": per_page, "total": pagination.total})
 
 @alerts_bp.get("/alerts")
 @jwt_required()
 def list_alerts():
     user_id = current_user_id()
-    items = Alert.query.outerjoin(FraudPrediction, Alert.fraud_prediction_id == FraudPrediction.id).outerjoin(CreditPrediction, Alert.credit_prediction_id == CreditPrediction.id).filter(or_(FraudPrediction.user_id == user_id, CreditPrediction.user_id == user_id)).order_by(Alert.id.desc()).limit(100).all()
-    return jsonify({"items": [{**alert.to_dict(), "title": f"{alert.alert_type.title()} alert", "description": alert.message, "severity": alert.fraud_prediction.risk_level if alert.fraud_prediction else (alert.credit_prediction.risk_level if alert.credit_prediction else "HIGH"), "transaction_id": alert.fraud_prediction.transaction_id if alert.fraud_prediction else None, "probability": alert.fraud_prediction.probability if alert.fraud_prediction else (alert.credit_prediction.probability if alert.credit_prediction else None)} for alert in items]})
+    items = Alert.query.join(FraudPrediction, Alert.fraud_prediction_id == FraudPrediction.id).filter(
+        Alert.alert_type == "fraud",
+        FraudPrediction.user_id == user_id,
+    ).order_by(Alert.id.desc()).limit(100).all()
+    return jsonify({"items": [{
+        **alert.to_dict(),
+        "title": "Transaction fraud alert",
+        "description": alert.message,
+        "severity": alert.fraud_prediction.risk_level,
+        "transaction_id": alert.fraud_prediction.transaction_id or alert.fraud_prediction.id,
+        "prediction_id": alert.fraud_prediction.id,
+        "run_id": alert.fraud_prediction.run_id,
+        "source": "CSV file run" if alert.fraud_prediction.run_id else "Manual transaction check",
+        "amount": (alert.fraud_prediction.features or {}).get("Amount", (alert.fraud_prediction.features or {}).get("amount")),
+        "probability": alert.fraud_prediction.probability,
+    } for alert in items]})
 
 @alerts_bp.patch("/alerts/<int:alert_id>")
 @jwt_required()
 def update_alert(alert_id):
     user_id = current_user_id()
-    alert = Alert.query.outerjoin(FraudPrediction, Alert.fraud_prediction_id == FraudPrediction.id).outerjoin(CreditPrediction, Alert.credit_prediction_id == CreditPrediction.id).filter(Alert.id == alert_id, or_(FraudPrediction.user_id == user_id, CreditPrediction.user_id == user_id)).first()
+    alert = Alert.query.join(FraudPrediction, Alert.fraud_prediction_id == FraudPrediction.id).filter(
+        Alert.id == alert_id,
+        Alert.alert_type == "fraud",
+        FraudPrediction.user_id == user_id,
+    ).first()
     if not alert: return jsonify({"error": "alert not found"}), 404
     status = body().get("status")
     if status not in ("open", "reviewing", "reviewed", "resolved", "dismissed"):
@@ -290,12 +414,16 @@ def update_alert(alert_id):
 def dashboard_stats():
     fraud_predictions = FraudPrediction.query.order_by(FraudPrediction.created_at.desc()).all()
     credit_predictions = CreditPrediction.query.all()
-    recent_alerts = Alert.query.order_by(Alert.created_at.desc()).limit(8).all()
+    recent_alerts = Alert.query.join(FraudPrediction, Alert.fraud_prediction_id == FraudPrediction.id).filter(
+        Alert.alert_type == "fraud"
+    ).order_by(Alert.created_at.desc()).limit(8).all()
     recent_transactions = []
     for prediction in fraud_predictions[:8]:
         recent_transactions.append({
             "id": prediction.id,
             "transaction_id": prediction.transaction_id or prediction.id,
+            "source": "CSV file run" if prediction.run_id else "Manual transaction check",
+            "run_id": prediction.run_id,
             "amount": (prediction.features or {}).get("Amount", (prediction.features or {}).get("amount")),
             "created_at": prediction.created_at.isoformat(),
             "fraud_status": prediction.risk_level,
@@ -314,9 +442,56 @@ def dashboard_stats():
         "total_transactions": db.session.query(func.count(Transaction.id)).scalar() or 0,
         "total_fraud_predictions": len(fraud_predictions),
         "total_credit_assessments": len(credit_predictions),
-        "open_fraud_alerts": db.session.query(func.count(Alert.id)).filter(Alert.alert_type == "fraud", Alert.status == "open").scalar() or 0,
+        "open_fraud_alerts": db.session.query(func.count(Alert.id)).join(FraudPrediction, Alert.fraud_prediction_id == FraudPrediction.id).filter(Alert.alert_type == "fraud", Alert.status == "open").scalar() or 0,
         "fraud_trend": [{"date": day, "count": trend_counts[day]} for day in sorted(trend_counts)[-14:]],
         "credit_risk_distribution": [{"risk": risk, "count": count} for risk, count in sorted(risk_counts.items())],
         "recent_transactions": recent_transactions,
-        "recent_alerts": [{"id": alert.id, "title": alert.alert_type.title() + " alert", "description": alert.message, "severity": alert.fraud_prediction.risk_level if alert.fraud_prediction else (alert.credit_prediction.risk_level if alert.credit_prediction else "HIGH"), "status": alert.status, "created_at": alert.created_at.isoformat()} for alert in recent_alerts],
+        "recent_alerts": [{"id": alert.id, "title": "Transaction fraud alert", "description": alert.message, "severity": alert.fraud_prediction.risk_level, "status": alert.status, "transaction_id": alert.fraud_prediction.transaction_id or alert.fraud_prediction.id, "source": "CSV file run" if alert.fraud_prediction.run_id else "Manual transaction check", "amount": (alert.fraud_prediction.features or {}).get("Amount", (alert.fraud_prediction.features or {}).get("amount")), "probability": alert.fraud_prediction.probability, "created_at": alert.created_at.isoformat()} for alert in recent_alerts],
     })
+
+@credit_bp.delete("/credit/predictions/<int:prediction_id>")
+@jwt_required()
+def delete_credit_prediction(prediction_id):
+    prediction = CreditPrediction.query.filter_by(id=prediction_id, user_id=current_user_id()).first()
+    if not prediction:
+        return jsonify({"error": "prediction not found"}), 404
+    if prediction.run_id is not None:
+        return jsonify({"error": "file-run predictions must be deleted with their run"}), 400
+    Alert.query.filter_by(credit_prediction_id=prediction.id).delete(synchronize_session=False)
+    db.session.delete(prediction)
+    db.session.commit()
+    return jsonify({"deleted": True, "id": prediction_id})
+
+@credit_bp.post("/credit/predictions/delete-selected")
+@jwt_required()
+def delete_selected_credit_predictions():
+    ids = body().get("ids")
+    if not isinstance(ids, list) or not ids or len(ids) > 1000:
+        return jsonify({"error": "ids must be a non-empty list of at most 1000 prediction IDs"}), 400
+    try:
+        prediction_ids = {int(value) for value in ids}
+    except (TypeError, ValueError):
+        return jsonify({"error": "ids must contain only integer prediction IDs"}), 400
+    predictions = CreditPrediction.query.filter(
+        CreditPrediction.user_id == current_user_id(),
+        CreditPrediction.run_id.is_(None),
+        CreditPrediction.id.in_(prediction_ids),
+    ).all()
+    if not predictions:
+        return jsonify({"error": "no selected manual predictions were found"}), 404
+    deleted_ids = [prediction.id for prediction in predictions]
+    Alert.query.filter(Alert.credit_prediction_id.in_(deleted_ids)).delete(synchronize_session=False)
+    for prediction in predictions:
+        db.session.delete(prediction)
+    db.session.commit()
+    return jsonify({"deleted": len(deleted_ids), "ids": deleted_ids})
+
+@customers_bp.delete("/customers")
+@jwt_required()
+def delete_all_customers():
+    customer_count = Customer.query.count()
+    Transaction.query.update({Transaction.customer_id: None}, synchronize_session=False)
+    LoanApplication.query.update({LoanApplication.customer_id: None}, synchronize_session=False)
+    Customer.query.delete(synchronize_session=False)
+    db.session.commit()
+    return jsonify({"deleted": customer_count})
