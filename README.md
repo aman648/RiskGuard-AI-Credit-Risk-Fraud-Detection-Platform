@@ -22,8 +22,8 @@ https://github.com/user-attachments/assets/3c8ae595-a15c-48c1-888d-e2ee5034a2b3
 - The React interface presents risk levels, alerts, transactions, customers, and dashboard information.
 - The backend stores users, customers, transactions, predictions, alerts, and audit-related records in SQLite locally or PostgreSQL in a configured environment.
 
-![alt text](<Screenshot 2026-12-18 at 2.03.51 AM.png>)
-![alt text](image.png)
+![RiskGuard AI dashboard screenshot](images/image.png)
+![RiskGuard AI application screenshot](images/image2.png)
 
 ## Project layout
 
