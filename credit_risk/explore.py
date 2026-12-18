@@ -3,7 +3,7 @@ import numpy as np
 from pathlib import Path
 
 
-path = Path(__file__).resolve().parent.parent / "datasets" / "credit_risk_dataset.csv"
+path = Path(__file__).resolve().parent.parent / "data" / "credit_risk_dataset.csv"
 
 df = pd.read_csv(path)
 

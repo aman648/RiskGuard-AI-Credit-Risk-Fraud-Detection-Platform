@@ -22,16 +22,19 @@ https://github.com/user-attachments/assets/3c8ae595-a15c-48c1-888d-e2ee5034a2b3
 - The React interface presents risk levels, alerts, transactions, customers, and dashboard information.
 - The backend stores users, customers, transactions, predictions, alerts, and audit-related records in SQLite locally or PostgreSQL in a configured environment.
 
+![alt text](<Screenshot 2026-12-18 at 2.03.51 AM.png>)
+![alt text](image.png)
+
 ## Project layout
 
 ```text
 RiskGuard AI/
 ├── Fraud_Detection/       Fraud training and evaluation scripts
 ├── credit_risk/           Credit-risk training and evaluation scripts
-├── datasets/              Source CSV datasets
+├── data/                  Source datasets, samples, and data guide
 ├── app/ml/artifacts/      Saved Joblib models and metadata
 ├── backend/               Flask REST API and SQLite database
-└── frontend 2/            React and TypeScript interface
+└── frontend/               React and TypeScript interface
 ```
 
 ## Machine-learning approach
@@ -98,6 +101,21 @@ The code initially uses $t = 0.50$, while the API's demonstration risk bands are
 
 Because a wrong rejection can be costly in credit lending and a missed fraud can be costly in transactions, a model should be evaluated under the real cost of each error—not by accuracy alone.
 
+### Test-set results
+
+Fraud metrics were measured by training each candidate with the documented configuration and evaluating on the final 15% of the time-sorted dataset (42,722 rows; 52 frauds, 0.1217% prevalence). Credit metrics use the same stratified 10% held-out split used by `credit_risk/train.py` (3,258 rows; 711 positives, 21.82% prevalence). The large fraud source file (`data/creditcard.csv`) is excluded from Git, so provide it locally before rerunning fraud evaluation.
+
+| Test set | Model | PR-AUC | ROC-AUC | Brier score |
+|---|---|---:|---:|---:|
+| Fraud | Logistic Regression | 0.706915 | 0.977237 | 0.015023 |
+| Fraud | Random Forest | 0.778084 | 0.944224 | 0.000411 |
+| Fraud | XGBoost | 0.765666 | 0.979122 | 0.000857 |
+| Credit risk | Logistic Regression | 0.613479 | 0.802233 | 0.175335 |
+| Credit risk | Random Forest | 0.785749 | 0.868531 | 0.109754 |
+| Credit risk | XGBoost | 0.820961 | 0.901468 | 0.113179 |
+
+The saved metadata reports validation PR-AUC of **0.8751** for the selected fraud Random Forest and **0.8118** for the selected credit XGBoost. Those are validation—not test—scores. The fraud test set has only 52 positive examples, so its metrics are sensitive to a small number of cases. On the shown splits, Random Forest has the highest fraud PR-AUC and lowest Brier score, while XGBoost has the highest fraud ROC-AUC. For credit, XGBoost has the highest PR-AUC and ROC-AUC, while Random Forest has the lowest (best) Brier score.
+
 ## Set up the project
 
 Use Python 3.12 and Node.js 20.
@@ -147,10 +165,13 @@ python run.py
 Set these values in `backend/.env`:
 
 ```dotenv
-FRAUD_MODEL_PATH=/absolute/path/to/app/ml/artifacts/fraud/fraud_model.joblib
-CREDIT_MODEL_PATH=/absolute/path/to/app/ml/artifacts/credit/credit_model.joblib
+# Optional; these defaults resolve relative to the backend directory.
+FRAUD_MODEL_PATH=../app/ml/artifacts/fraud/fraud_model.joblib
+CREDIT_MODEL_PATH=../app/ml/artifacts/credit/credit_model.joblib
 CORS_ORIGINS=http://localhost:5173
 ```
+
+The model paths above are already the backend defaults; setting them in `.env` is optional.
 
 Backend health check:
 
@@ -161,7 +182,7 @@ http://127.0.0.1:5000/api/v1/health
 ### Run the frontend
 
 ```bash
-cd "frontend 2"
+cd frontend
 npm install
 cp .env.example .env
 npm run dev
@@ -173,7 +194,7 @@ Open:
 http://localhost:5173
 ```
 
-Set `VITE_API_BASE_URL=http://127.0.0.1:5000/api/v1` in `frontend 2/.env`.
+Set `VITE_API_BASE_URL=http://127.0.0.1:5000/api/v1` in `frontend/.env`.
 
 ## Try the API
 

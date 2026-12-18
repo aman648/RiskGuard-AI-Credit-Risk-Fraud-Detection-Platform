@@ -17,11 +17,10 @@ ARTIFACT_DIR = root / "app/ml/artifacts/fraud"
 ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
 
 
-df = pd.read_csv(root / "datasets" / "creditcard.csv")
+df = pd.read_csv(root / "data" / "creditcard.csv")
+df = df.sort_values("Time").reset_index(drop=True)
 x= df.drop("Class", axis=1)
 y= df["Class"]
-
-df = df.sort_values("Time").reset_index(drop=True)
 
 n=len(df)
 train_end = int(n * 0.70)

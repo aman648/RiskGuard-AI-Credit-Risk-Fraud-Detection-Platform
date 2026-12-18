@@ -7,6 +7,15 @@ This guide explains the machine-learning part of the project in everyday
 language. It follows the journey from the original CSV files to the prediction
 shown by the app. You do not need a machine-learning background to follow it.
 
+DATA DIRECTORY CONTENTS
+-----------------------
+- credit_risk_dataset.csv: the credit-risk training dataset.
+- samples/: small CSV examples used for manual application uploads; these are
+  not the model training or held-out test sets.
+- creditcard.csv: required by the fraud training/evaluation scripts, but not
+  included in this repository because of its size. Place the source file here
+  before running those scripts.
+
 THE SHORT VERSION
 -----------------
 The model is a pattern-finding tool. We show it many past examples where the

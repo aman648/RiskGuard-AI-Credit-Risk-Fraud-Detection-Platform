@@ -22,7 +22,7 @@ from xgboost import XGBClassifier
 
 path = pathh.Path(__file__).resolve().parent.parent
 
-DATA_PATH = pathh.Path(__file__).resolve().parent.parent / "datasets" / "credit_risk_dataset.csv"
+DATA_PATH = pathh.Path(__file__).resolve().parent.parent / "data" / "credit_risk_dataset.csv"
 
 ARTIFACT_DIR = pathh.Path(__file__).resolve().parent.parent / "app" / "ml" / "artifacts" / "credit"
 
